@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Undercover Game</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <!-- FIREBASE -->
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+
+  <style>
+    body { font-family: Arial; text-align: center; background: #f4f4f4; }
+    button { padding: 10px 20px; margin: 8px; font-size: 18px; border-radius: 8px; }
+    .hostOnly { background: purple; color: white; }
+    .danger { background: red; color: white; }
+    #game, #turnScreen, #voteScreen, #resultScreen { display: none; }
+  </style>
+</head>
+<body>
+
+<h2>🎭 UNDERCOVER – PARTY GAME</h2>
+
+<!-- MENU -->
+<div id="menu">
+  <input id="playerName" placeholder="Your name"><br><br>
+  <input id="roomCode" placeholder="Room code"><br><br>
+  <button onclick="createRoom()">Create Room</button>
+  <button onclick="joinRoom()">Join Room</button>
+</div>
+
+<!-- WAITING ROOM -->
+<div id="game">
+  <h3>Room: <span id="showRoom"></span></h3>
+  <h4>Players</h4>
+  <ul id="playerList"></ul>
+  <button id="startBtn" class="hostOnly" onclick="startGame()">START GAME</button>
+</div>
+
+<!-- TURN SCREEN -->
+<div id="turnScreen">
+  <h2>Your Word:</h2>
+  <h1 id="myWord"></h1>
+  <h3>Turn: <span id="currentPlayer"></span></h3>
+  <h3>Timer: <span id="timer">30</span>s</h3>
+  <button onclick="passTurn()">PASS</button>
+</div>
+
+<!-- VOTE SCREEN -->
+<div id="voteScreen">
+  <h2>Who is Undercover?</h2>
+  <div id="voteOptions"></div>
+</div>
+
+<!-- RESULTS SCREEN -->
+<div id="resultScreen">
+  <h2>📊 Voting Results</h2>
+  <div id="resultList"></div>
+  <h2 id="winnerMsg"></h2>
+  <button onclick="playAgain()">🔄 Play Again</button>
+</div>
+
+<script>
+/* -- FIREBASE CONFIG -- PASTE YOURS BELOW -- */
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "undercover-d0158.firebaseapp.com",
+  projectId: "undercover-d0158",
+  storageBucket: "undercover-d0158.firebasestorage.app",
+  messagingSenderId: "984568915272",
+  appId: "1:984568915272:web:0ee1eff6d7a6c71cdaff7d",
+  measurementId: "G-5B6PVSHSSR"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+/* ----------------------------------------- */
+
+let playerName, roomCode, hostName;
+let myWord = "";
+let voteCount = {};
+
+/* CUSTOM WORD PACKS */
+const wordPacks = {
+  basic: ["apple","forest","music","teacher","pizza","clock"],
+  animals: ["lion","dolphin","giraffe","panda","eagle","shark"],
+  food: ["burger","spaghetti","sushi","ice cream","steak"],
+  movies: ["Titanic","Avatar","Inception","Joker","Godzilla"]
+};
+function getRandomWord() {
+  const pack = wordPacks.food.concat(wordPacks.basic, wordPacks.animals);
+  return pack[Math.floor(Math.random() * pack.length)];
+}
+
+/* CREATE ROOM */
+function createRoom() {
+  playerName = document.getElementById("playerName").value;
+  roomCode = document.getElementById("roomCode").value;
+  if (!playerName || !roomCode) return alert("Enter both fields!");
+  hostName = playerName;
+
+  db.ref("rooms/" + roomCode).set({
+    players: { [playerName]: true },
+    started: false,
+    host: playerName
+  });
+
+  enterLobby();
+}
+
+/* JOIN ROOM */
+function joinRoom() {
+  playerName = document.getElementById("playerName").value;
+  roomCode = document.getElementById("roomCode").value;
+  if (!playerName || !roomCode) return alert("Enter both!");
+  
+  db.ref(`rooms/${roomCode}/players/${playerName}`).set(true);
+  enterLobby();
+}
+
+/* LOBBY */
+function enterLobby() {
+  document.getElementById("menu").style.display = "none";
+  document.getElementById("game").style.display = "block";
+  document.getElementById("showRoom").innerText = roomCode;
+
+  db.ref(`rooms/${roomCode}/players`).on("value", snap => {
+    let list = "";
+    snap.forEach(p => list += `<li>${p.key}</li>`);
+    document.getElementById("playerList").innerHTML = list;
+  });
+
+  db.ref(`rooms/${roomCode}/host`).once("value", snap => {
+    hostName = snap.val();
+    if (playerName !== hostName) document.getElementById("startBtn").style.display = "none";
+  });
+}
+
+/* START GAME */
+function startGame() {
+  const word = getRandomWord();
+  db.ref(`rooms/${roomCode}/players`).once("value", snap => {
+    const players = Object.keys(snap.val());
+    const undercover = players[Math.floor(Math.random() * players.length)];
+
+    players.forEach(p => {
+      db.ref(`rooms/${roomCode}/playerData/${p}`).set({
+        word: p === undercover ? "???" : word
+      });
+    });
+
+    db.ref(`rooms/${roomCode}`).update({
+      started: true,
+      turnIndex: 0
+    });
+  });
+}
+
+/* LISTEN FOR GAME START */
+db.ref("rooms/").on("value", snap => {
+  if (roomCode && snap.child(roomCode).val()?.started) showTurn();
+});
+
+/* TURN MODE */
+function showTurn() {
+  document.getElementById("game").style.display = "none";
+  document.getElementById("turnScreen").style.display = "block";
+
+  db.ref(`rooms/${roomCode}/turnIndex`).on("value", snap => {
+    let t = snap.val() || 0;
+    db.ref(`rooms/${roomCode}/players`).once("value", s => {
+      const players = Object.keys(s.val());
+      const current = players[t % players.length];
+      document.getElementById("currentPlayer").innerText = current;
+      
+      db.ref(`rooms/${roomCode}/playerData/${playerName}`).once("value", data => {
+        myWord = (current === playerName) ? data.val().word : "Waiting...";
+        document.getElementById("myWord").innerText = myWord;
+      });
+
+      startTimer();
+      if (t >= players.length) showVoteScreen();
+    });
+  });
+}
+
+function passTurn() {
+  db.ref(`rooms/${roomCode}/turnIndex`).once("value", snap => {
+    let t = snap.val() || 0;
+    db.ref(`rooms/${roomCode}/turnIndex`).set(t + 1);
+  });
+}
+
+/* TIMER */
+function startTimer() {
+  let t = 30;
+  const display = document.getElementById("timer");
+  display.innerText = t;
+  const interval = setInterval(() => {
+    t--;
+    display.innerText = t;
+    if (t <= 0) clearInterval(interval);
+  }, 1000);
+}
+
+/* VOTE MODE */
+function showVoteScreen() {
+  document.getElementById("turnScreen").style.display = "none";
+  document.getElementById("voteScreen").style.display = "block";
+
+  db.ref(`rooms/${roomCode}/players`).once("value", snap => {
+    snap.forEach(p => {
+      voteOptions.innerHTML += `<button onclick="vote('${p.key}')">${p.key}</button><br>`;
+    });
+  });
+}
+
+function vote(player) {
+  db.ref(`rooms/${roomCode}/votes/${playerName}`).set(player);
+  alert(`You voted for: ${player}`);
+}
+
+/* VOTE RESULT LISTENER */
+db.ref(`rooms/`).on("value", snap => {
+  if (!roomCode) return;
+  if (snap.child(roomCode).child("votes").exists()) showResults();
+});
+
+/* RESULTS */
+function showResults() {
+  document.getElementById("voteScreen").style.display = "none";
+  document.getElementById("resultScreen").style.display = "block";
+  
+  db.ref(`rooms/${roomCode}/votes`).once("value", snap => {
+    let resultHTML = "";
+    const votes = {};
+
+    snap.forEach(v => votes[v.val()] = (votes[v.val()] || 0) + 1);
+    for (const p in votes) {
+      resultHTML += `<p>${p}: ${votes[p]} votes</p>`;
+    }
+    resultList.innerHTML = resultHTML;
+
+    let max = Object.keys(votes).reduce((a, b) => votes[a] > votes[b] ? a : b);
+    db.ref(`rooms/${roomCode}/playerData/${max}`).once("value", player => {
+      winnerMsg.innerText = player.val().word === "???" ? "🎉 Undercover Wins!" : "🕵️ Civilians Win!";
+    });
+  });
+}
+
+/* PLAY AGAIN */
+function playAgain() {
+  db.ref(`rooms/${roomCode}`).set({
+    players: { [playerName]: true },
+    started: false,
+    host: hostName
+  });
+  location.reload();
+}
+</script>
+</body>
+</html>
